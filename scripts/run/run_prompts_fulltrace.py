@@ -36,6 +36,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -86,27 +87,70 @@ def get_container_pid(container: str) -> int:
     return int(raw)
 
 
-def reset_server(reset_script: str, timeout: float = 90.0) -> None:
-    result = subprocess.run(
-        ["bash", reset_script],
-        timeout=timeout, capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"reset_server.sh failed (exit {result.returncode}):\n"
-            f"  stdout: {result.stdout.strip()}\n"
-            f"  stderr: {result.stderr.strip()}"
-        )
+def reset_server(reset_script: str, timeout: float = 90.0) -> float:
+    """Up to three fresh startup attempts, entirely before any recording."""
+    t0 = time.time()
+    error = ""
+    for attempt in range(1, 4):
+        print(f"  server startup attempt {attempt}/3", flush=True)
+        try:
+            result = subprocess.run(["bash", reset_script], timeout=timeout)
+            if result.returncode == 0:
+                return time.time() - t0
+            error = f"reset_server.sh failed (exit {result.returncode})"
+        except subprocess.TimeoutExpired:
+            error = f"reset_server.sh did not finish within {timeout:.0f}s"
+        if attempt < 3:
+            print(f"  {error}; retrying fresh startup in 15s", flush=True)
+            time.sleep(15)
+    raise RuntimeError(f"Server startup failed after 3 attempts: {error}; see log above")
+
+
+def node_info(container: str) -> dict:
+    """Facts that help explain differences between runs later."""
+    def first_line(cmd: list[str]) -> str:
+        try:
+            return subprocess.check_output(cmd, text=True, timeout=15,
+                                           stderr=subprocess.DEVNULL).strip().splitlines()[0]
+        except Exception:
+            return ""
+    cpu = ""
+    try:
+        for line in open("/proc/cpuinfo"):
+            if line.startswith("model name"):
+                cpu = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    repo = Path(__file__).resolve().parents[2]
+    image = first_line(["docker", "inspect", "-f", "{{.Config.Image}}", container])
+    return {
+        "hostname": first_line(["hostname", "-f"]),
+        "kernel": first_line(["uname", "-r"]),
+        "cpu_model": cpu,
+        "git_commit": first_line(["git", "-C", str(repo), "rev-parse", "HEAD"]),
+        "git_branch": first_line(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"]),
+        "container_image": image,
+        "docker_image_id": first_line(["docker", "inspect", "-f", "{{.Image}}", container]),
+        "llama_cpp_ref": first_line(["docker", "inspect", "-f",
+                                     '{{index .Config.Labels "llama_cpp_ref"}}', image or container]),
+    }
 
 
 def drop_caches() -> None:
+    # After a 405B load the page cache can hold ~250 GB, and dropping it takes
+    # far longer than the old 10 s limit (the run crashed with TimeoutExpired).
+    t0 = time.time()
     try:
         subprocess.run(
             ["sudo", "-n", "sh", "-c", "sync && echo 3 > /proc/sys/vm/drop_caches"],
-            check=True, capture_output=True, timeout=10.0,
+            check=True, capture_output=True, timeout=900.0,
         )
+        print(f"  caches dropped in {time.time() - t0:.0f}s", flush=True)
     except subprocess.CalledProcessError as e:
         print(f"  ⚠  drop_caches failed: {e.stderr.strip()}")
+    except subprocess.TimeoutExpired:
+        print("  ⚠  drop_caches still running after 900s; continuing anyway")
 
 
 def start_collector(
@@ -160,7 +204,7 @@ def send_prompt(
     try:
         out = subprocess.check_output(
             [
-                "curl", "-sS",
+                "curl", "-fsS",
                 "--max-time", str(int(timeout_s)),
                 server_url,
                 "-H", "Content-Type: application/json",
@@ -252,21 +296,30 @@ def run() -> None:
     print(f"{'='*60}\n")
 
     # ── Load prompts ──────────────────────────────────────────────────────────
-    prompts: list[dict] = json.load(open(args.json, "r", encoding="utf-8"))
+    prompt_bytes = Path(args.json).read_bytes()
+    prompts: list[dict] = json.loads(prompt_bytes)
     if not isinstance(prompts, list) or len(prompts) == 0:
         raise SystemExit("JSON must be a non-empty list of objects.")
+    if any(not isinstance(p, dict) or not isinstance(p.get("instructions"), str)
+           or not p["instructions"].strip() for p in prompts):
+        raise SystemExit("Every prompt must have non-empty instructions.")
     n_prompts = len(prompts)
     print(f"Loaded {n_prompts} prompts  label={args.label}")
 
     # ── Output directory ──────────────────────────────────────────────────────
     out_dir = args.output_root / args.run_label
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if Path(args.run_label).name != args.run_label or args.run_label in (".", ".."):
+        raise SystemExit("run_label must be a simple directory name.")
+    if "old_prompts" in out_dir.resolve().parts:
+        raise SystemExit("New recordings must stay outside old_prompts/.")
+    out_dir.mkdir(parents=True, exist_ok=False)
+    (out_dir / "prompt_set.json").write_bytes(prompt_bytes)
     print(f"Output: {out_dir}\n")
 
     # ── 1. Reset server once ──────────────────────────────────────────────────
     print("→ resetting server ...", flush=True)
     try:
-        reset_server(args.reset_script, timeout=args.reset_timeout_s)
+        reset_s = reset_server(args.reset_script, timeout=args.reset_timeout_s)
     except RuntimeError as e:
         raise SystemExit(f"Reset failed: {e}")
 
@@ -363,6 +416,10 @@ def run() -> None:
         "t_trace_start_ns": t_trace_start,
         "t_trace_end_ns": t_trace_end,
         "total_trace_ms": (t_trace_end - t_trace_start) / 1e6,
+        "prompt_file": str(Path(args.json).resolve()),
+        "prompt_sha256": hashlib.sha256(prompt_bytes).hexdigest(),
+        "reset_s": reset_s,
+        **node_info(args.container),
     }
     (out_dir / "trace_meta.json").write_text(
         json.dumps(trace_meta, indent=2), encoding="utf-8"

@@ -11,34 +11,34 @@ This script extracts whole-trace features only: the entire ~20-prompt trace
 is treated as one signal, producing one feature row per trace.
 
 How to run (from the project root):
-    # Extract all run folders directly inside data/raw/fulltrace/batch_002_joy:
+    # Extract all run folders directly inside old_prompts/data/raw/fulltrace/batch_002_joy:
     .mccvenv/bin/python scripts/run/extract_features_fulltrace.py
 
     # Explicitly select the parent directory:
-    .mccvenv/bin/python scripts/run/extract_features_fulltrace.py data/raw/fulltrace/batch_002_joy
+    .mccvenv/bin/python scripts/run/extract_features_fulltrace.py old_prompts/data/raw/fulltrace/batch_002_joy
 
     # Extract just one run:
-    .mccvenv/bin/python scripts/run/extract_features_fulltrace.py data/raw/fulltrace/batch_002_joy/229_J_1
+    .mccvenv/bin/python scripts/run/extract_features_fulltrace.py old_prompts/data/raw/fulltrace/batch_002_joy/229_J_1
 
     # Save this batch in a separate output directory:
-    .mccvenv/bin/python scripts/run/extract_features_fulltrace.py --output-dir data/features/recomputed/fulltrace/new_extraction
+    .mccvenv/bin/python scripts/run/extract_features_fulltrace.py --output-dir old_prompts/data/features/recomputed/fulltrace/new_extraction
 
     # Recompute only whole-trace features from both experiment collections:
-    .mccvenv/bin/python scripts/run/extract_features_fulltrace.py data/raw/fulltrace/batch_002_joy data/raw/fulltrace/batch_001_en --output-dir data/features/recomputed/fulltrace/new_extraction
+    .mccvenv/bin/python scripts/run/extract_features_fulltrace.py old_prompts/data/raw/fulltrace/batch_002_joy old_prompts/data/raw/fulltrace/batch_001_en --output-dir old_prompts/data/features/recomputed/fulltrace/new_extraction
 
 Inputs:
-    With no arguments, reads <project root>/data/raw/fulltrace/batch_002_joy.
+    With no arguments, reads <project root>/old_prompts/data/raw/fulltrace/batch_002_joy.
     You may also supply one or more run folders or parent directories.
     Each run contains perf_stat.csv (or perf_stat.txt) and trace_meta.json.
     No prompt log or collector metadata is required. Condition labels
     come from trace_meta.json (for example, joy or neutral).
 
 Where feature files are saved:
-    Default: <project root>/data/features/recomputed/fulltrace/batch_002_joy/ (independent of working directory).
+    Default: <project root>/old_prompts/data/features/recomputed/fulltrace/batch_002_joy/ (independent of working directory).
     <run_label>_whole.csv   — one whole-trace feature row per run.
     all_whole.csv          — combined output when more than one whole row exists.
-    Example: data/raw/fulltrace/batch_002_joy/229_J_1 produces
-      data/features/recomputed/fulltrace/batch_002_joy/229_J_1_whole.csv
+    Example: old_prompts/data/raw/fulltrace/batch_002_joy/229_J_1 produces
+      old_prompts/data/features/recomputed/fulltrace/batch_002_joy/229_J_1_whole.csv
     --output-dir changes the destination for every CSV; relative paths are
     relative to your current working directory. The directory is created
     automatically. Existing CSVs with the same names are overwritten.
@@ -59,8 +59,8 @@ import pandas as pd
 
 # ── Repo root ─────────────────────────────────────────────────────────────────
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-DATA_DIR  = REPO_ROOT / 'data' / 'features' / 'recomputed' / 'fulltrace' / 'batch_002_joy'
-DEFAULT_TRACE_DIR = REPO_ROOT / 'data' / 'raw' / 'fulltrace' / 'batch_002_joy'
+DATA_DIR  = REPO_ROOT / 'old_prompts' / 'data' / 'features' / 'recomputed' / 'fulltrace' / 'batch_002_joy'
+DEFAULT_TRACE_DIR = REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'fulltrace' / 'batch_002_joy'
 
 # Perf events that are discrete (IRQ/fault counters) vs continuous PCIs
 EVENT_INDICATORS = {
@@ -134,12 +134,6 @@ def metric_p90_p10(s):
     s = _safe(s)
     return float(np.percentile(s, 90) - np.percentile(s, 10)) if len(s) > 1 else np.nan
 
-def metric_slope(s):
-    s = _safe(s)
-    if len(s) < 3:
-        return np.nan
-    return float(np.polyfit(np.arange(len(s), dtype=float), s, 1)[0])
-
 def metric_spectral_entropy(s):
     s = _safe(s)
     if len(s) < 4:
@@ -169,17 +163,6 @@ def metric_burst_rate(s, dur_s):
     diff = np.diff(np.concatenate(([0], above, [0])))
     return float((diff == 1).sum() / dur_s) if dur_s > 0 else 0.0
 
-def metric_burst_clustering(s):
-    s = _safe(s)
-    if len(s) < 2 or s.std() == 0 or s.sum() == 0:
-        return 0.0
-    above = (s > s.mean() + s.std()).astype(int)
-    diff = np.diff(np.concatenate(([0], above, [0])))
-    starts, ends = np.where(diff == 1)[0], np.where(diff == -1)[0]
-    if not len(starts):
-        return 0.0
-    return float(sum(s[a:b].sum() for a, b in zip(starts, ends)) / s.sum())
-
 def metric_perm_entropy(s, order=3):
     s = _safe(s)
     if len(s) < order:
@@ -198,11 +181,9 @@ def compute_all_metrics(s, dur_s, indicator_type='event'):
         'mean_rate':        metric_mean_rate(s, dur_s),
         'variance':         metric_variance(s),
         'p90_p10':          metric_p90_p10(s),
-        'slope':            metric_slope(s),
         'spectral_entropy': metric_spectral_entropy(s),
         'iat_cv':           metric_iat_cv(s) if indicator_type == 'event' else np.nan,
         'burst_rate':       metric_burst_rate(s, dur_s),
-        'burst_clustering': metric_burst_clustering(s),
         'perm_entropy':     metric_perm_entropy(s),
     }
 
@@ -277,9 +258,9 @@ def main():
     )
     parser.add_argument('trace_dirs', nargs='*', type=Path,
                         default=[DEFAULT_TRACE_DIR],
-                        help='Run folders or parent directories. Default: data/raw/fulltrace/batch_002_joy')
+                        help='Run folders or parent directories. Default: old_prompts/data/raw/fulltrace/batch_002_joy')
     parser.add_argument('--output-dir', type=Path, default=DATA_DIR,
-                        help='Output directory. Default: <project root>/data/features/recomputed/fulltrace/batch_002_joy')
+                        help='Output directory. Default: <project root>/old_prompts/data/features/recomputed/fulltrace/batch_002_joy')
     parser.add_argument('--whole-only', action='store_true',
                         help='Compatibility flag; whole-trace-only extraction is now always used.')
     args = parser.parse_args()

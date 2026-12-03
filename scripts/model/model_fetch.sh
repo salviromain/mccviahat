@@ -49,8 +49,8 @@ case "$MODEL_SIZE" in
     URL="https://huggingface.co/bartowski/Meta-Llama-3.1-70B-Instruct-GGUF/resolve/main/Meta-Llama-3.1-70B-Instruct-Q4_K_M.gguf"
     CTX_SIZE=2048
     CPUSET="0-61"
-    RESET_TIMEOUT=300
-    HEALTH_RETRIES=60
+    RESET_TIMEOUT=1000
+    HEALTH_RETRIES=180
     HEALTH_SLEEP=5
     REQUEST_TIMEOUT=3600
     BASELINE_S=5
@@ -85,8 +85,8 @@ case "$MODEL_SIZE" in
     MODEL_REPO="bullerwins/Meta-Llama-3.1-405B-Instruct-GGUF"
     CTX_SIZE=2048
     CPUSET="0-61"
-    RESET_TIMEOUT=2400
-    HEALTH_RETRIES=180
+    RESET_TIMEOUT=4200
+    HEALTH_RETRIES=400
     HEALTH_SLEEP=10
     REQUEST_TIMEOUT=14400
     BASELINE_S=5

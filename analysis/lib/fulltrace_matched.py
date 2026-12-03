@@ -22,7 +22,6 @@ SPECS = [
     ("core_power.throttle__mean_rate", "Mean throttle rate", "log_ratio", "% vs neutral"),
     ("core_power.throttle__variance", "Throttle variance", "log_ratio", "% vs neutral"),
     ("core_power.throttle__spectral_entropy", "Spectral entropy", "difference", "entropy units"),
-    ("core_power.throttle__slope", "Throttle slope", "difference", "slope units"),
     ("core_power.throttle__per_cycle", "PTE / cycles", "log_ratio", "% vs neutral"),
 ]
 
