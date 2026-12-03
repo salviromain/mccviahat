@@ -16,12 +16,12 @@ EOC
 fi
 
 # --- base system setup ---
-sudo apt-get update -y
-sudo apt-get install -y git curl ca-certificates
+sudo apt-get -o DPkg::Lock::Timeout=600 update -y
+sudo apt-get -o DPkg::Lock::Timeout=600 install -y git curl ca-certificates
 
 # --- Docker + Compose ---
-sudo apt-get install -y docker.io
-sudo apt-get install -y docker-compose-v2 || sudo apt-get install -y docker-compose
+sudo apt-get -o DPkg::Lock::Timeout=600 install -y docker.io
+sudo apt-get -o DPkg::Lock::Timeout=600 install -y docker-compose-v2 || sudo apt-get -o DPkg::Lock::Timeout=600 install -y docker-compose
 
 sudo systemctl enable --now docker
 

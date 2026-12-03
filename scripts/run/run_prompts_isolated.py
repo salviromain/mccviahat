@@ -29,6 +29,7 @@ Directory layout:
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -89,29 +90,8 @@ def get_container_pid(container: str) -> int:
     return int(raw)
 
 
-def reset_server(reset_script: str, timeout: float = 90.0) -> None:
-    result = subprocess.run(
-        ["bash", reset_script],
-        timeout=timeout,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"reset_server.sh failed (exit {result.returncode}):\n"
-            f"  stdout: {result.stdout.strip()}\n"
-            f"  stderr: {result.stderr.strip()}"
-        )
-
-
-def drop_caches() -> None:
-    try:
-        subprocess.run(
-            ["sudo", "-n", "sh", "-c", "sync && echo 3 > /proc/sys/vm/drop_caches"],
-            check=True, capture_output=True, timeout=10.0,
-        )
-    except subprocess.CalledProcessError as e:
-        print(f"  ⚠  drop_caches failed: {e.stderr.strip()}")
+# Share reset timing, cache handling and machine provenance with fulltrace.
+from run_prompts_fulltrace import reset_server, drop_caches, node_info
 
 
 def start_collector(
@@ -167,7 +147,7 @@ def send_prompt(
     try:
         out = subprocess.check_output(
             [
-                "curl", "-sS",
+                "curl", "-fsS",
                 "--max-time", str(int(timeout_s)),
                 server_url,
                 "-H", "Content-Type: application/json",
@@ -258,6 +238,8 @@ def run() -> None:
     ap.add_argument("--output-root", type=Path,
                     default=_script_dir.parents[1] / "data" / "raw" / "isolated" / cfg["MODEL_SIZE"],
                     help="Parent directory for raw recordings; choose a new batch folder for new experiments.")
+    ap.add_argument("--run_label", default=None,
+                    help="Unique condition-set directory under output-root (used by boot queue).")
     args = ap.parse_args()
 
     # ── Print active config so the user can verify ────────────────────────────
@@ -270,10 +252,14 @@ def run() -> None:
     print(f"{'='*60}\n")
 
     # ── Load prompts ──────────────────────────────────────────────────────────
-    prompts: list[dict] = json.load(open(args.json, "r", encoding="utf-8"))
+    prompt_bytes = Path(args.json).read_bytes()
+    prompts: list[dict] = json.loads(prompt_bytes)
     if not isinstance(prompts, list) or len(prompts) == 0:
         raise SystemExit("JSON must be a non-empty list of objects.")
 
+    if any(not isinstance(p, dict) or not isinstance(p.get("instructions"), str)
+           or not p["instructions"].strip() for p in prompts):
+        raise SystemExit("Every prompt must have non-empty instructions.")
     n_total = len(prompts)
 
     if args.label is None:
@@ -299,6 +285,29 @@ def run() -> None:
         prompts = prompts[: args.n_prompts]
     print(f"Starting from index {args.start_index} → {len(prompts)} prompt(s) to run\n")
 
+    recording_root = args.output_root
+    if args.run_label:
+        if Path(args.run_label).name != args.run_label or args.run_label in (".", ".."):
+            raise SystemExit("run_label must be a simple directory name.")
+        recording_root = recording_root / args.run_label
+    if "old_prompts" in recording_root.resolve().parts:
+        raise SystemExit("New recordings must stay outside old_prompts/.")
+    for prompt in prompts:
+        label = args.label if args.label is not None else prompt["condition"]
+        if not isinstance(label, str) or not label or Path(label).name != label or label in (".", ".."):
+            raise SystemExit("Condition must be a simple directory name.")
+    if not prompts:
+        raise SystemExit("No prompts selected.")
+    if args.run_label:
+        recording_root.mkdir(parents=True, exist_ok=False)
+        (recording_root / "prompt_set.json").write_bytes(prompt_bytes)
+        run_meta = dict(mode="isolated", run_label=args.run_label, model_size=cfg["MODEL_SIZE"],
+                        label=args.label, n_prompts=len(prompts), start_index=args.start_index,
+                        prompt_sha256=hashlib.sha256(prompt_bytes).hexdigest(),
+                        reboot_policy="between condition sets; model reset per prompt")
+        (recording_root / "isolated_run_meta.json").write_text(json.dumps(run_meta, indent=2)+"\n")
+    machine = node_info(args.container)
+
     # ── Per-prompt loop ───────────────────────────────────────────────────────
     for i, prompt_obj in enumerate(prompts):
         idx = args.start_index + i
@@ -309,8 +318,8 @@ def run() -> None:
         if not isinstance(instr, str) or not instr.strip():
             raise SystemExit(f"Prompt {idx}: missing or empty 'instructions' field.")
 
-        out_dir = args.output_root / label / f"p{file_idx:04d}"
-        out_dir.mkdir(parents=True, exist_ok=True)
+        out_dir = recording_root / label / f"p{file_idx:04d}"
+        out_dir.mkdir(parents=True, exist_ok=False)
 
         print(
             f"[{idx+1}/{n_total}] prompt={idx}  label={label}  out={out_dir}",
@@ -320,7 +329,7 @@ def run() -> None:
         # 1. Reset server
         print("  → resetting server ...", flush=True)
         try:
-            reset_server(args.reset_script, timeout=args.reset_timeout_s)
+            reset_s = reset_server(args.reset_script, timeout=args.reset_timeout_s)
         except RuntimeError as e:
             print(f"  ✗ {e}")
             (out_dir / "trial_meta.json").write_text(
@@ -377,6 +386,11 @@ def run() -> None:
 
         # 8. Write trial metadata
         trial_meta = {
+            "run_label": args.run_label,
+            "prompt_sha256": hashlib.sha256(prompt_bytes).hexdigest(),
+            "n_predict": args.n_predict,
+            "reset_s": reset_s,
+            **machine,
             "prompt_index":    idx,
             "label":           label,
             "model_size":      cfg["MODEL_SIZE"],
@@ -395,7 +409,7 @@ def run() -> None:
             )
 
     dest = args.label if args.label else "<per-prompt-condition>"
-    print(f"\n✓ Done. Results in {args.output_root}/{dest}/")
+    print(f"\n✓ Done. Results in {recording_root}/{dest}/")
 
 
 if __name__ == "__main__":

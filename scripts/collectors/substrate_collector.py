@@ -6,7 +6,8 @@ Streamlined HAT collector for LLM inference experiments.
 Collects only the indicators needed for current and next-step analysis:
 
   HAT Layer 1 (consciousness-relevant):
-    core_power.throttle  — power throttle events (probed, 1ms via perf)
+    core_power.throttle  — core power throttle: core cycles throttled while a
+                           power level request is pending (probed, 1ms via perf)
     TLB shootdowns       — tlb:tlb_flush (perf, 1ms) + hat_TLB (/proc/interrupts, 100ms)
 
   Workload confound controls (new):
@@ -297,7 +298,8 @@ def main() -> int:
     #
     # HAT Layer 1:
     #   tlb:tlb_flush        — TLB shootdown tracepoint (1ms resolution)
-    #   core_power.throttle  — power/thermal throttle (probed, 1ms resolution)
+    #   core_power.throttle  — core cycles throttled while a power level request
+    #                          is pending (a cycle count, not thermal events)
     #
     # Workload confound controls:
     #   instructions         — retired instructions per 1ms bucket
@@ -319,7 +321,7 @@ def main() -> int:
     probed_events: List[str] = []
     optional_events = [
         ("core_power.throttle",
-         "Thermal/Power Anomaly — PROCHOT/power-limit throttle event"),
+         "Core power throttle — core cycles throttled while a power level request is pending"),
     ]
 
     for evt, description in optional_events:

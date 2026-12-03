@@ -7,9 +7,10 @@ Standalone feature-extraction script for all mccviahat run directories.
 For every split defined in RUN_SPLITS it:
   1. Walks every p???? trial directory
   2. Loads perf_stat.csv + hat_interrupts.csv
-  3. Computes the same 10 metrics per indicator used in hat_clustering_analysis.ipynb
-  4. Saves one CSV per split to  data/features/legacy/isolated/<split>.csv
-  5. Also saves a combined  data/features/legacy/isolated/features.csv  (training sets only, for backwards compat)
+  3. Computes seven metrics per indicator, plus optional LZ complexity.
+     Slope and burst clustering are retired following measurement audits.
+  4. Saves one CSV per split to  old_prompts/data/features/legacy/isolated/<split>.csv
+  5. Also saves a combined  old_prompts/data/features/legacy/isolated/features.csv  (training sets only, for backwards compat)
 
 Usage:
     python scripts/extract_features.py            # all splits
@@ -28,31 +29,31 @@ import pandas as pd
 
 # ── Repo root (script lives in scripts/) ─────────────────────────────────────
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-DATA_DIR  = REPO_ROOT / 'data' / 'features' / 'legacy' / 'isolated'
+DATA_DIR  = REPO_ROOT / 'old_prompts' / 'data' / 'features' / 'legacy' / 'isolated'
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # ── All available splits ──────────────────────────────────────────────────────
-# key = output CSV stem,  value = (data/raw/isolated/<model>/<dir>, label)
+# key = output CSV stem,  value = (old_prompts/data/raw/isolated/<model>/<dir>, label)
 RUN_SPLITS = {
    
     # Independent sets — run dirs are already split by condition by
     # run_prompts_isolated.py (label comes from trial_meta.json)
-   #'emotional187a': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '70b' / 'emotional187a',  'emotional'),
-    #'neutral187a': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '70b' / 'neutral187a',    'neutral'),
-    #'emotional187b': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'emotional187b',  'emotional'),
-    #'neutral187b': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'neutral187b',    'neutral'),
-    #'emotional194a': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'emotional194a',  'emotional'),
-    #'neutral194a': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'neutral194a',    'neutral'),
-    #'emotional194b': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'emotional194b',  'emotional'),
-    #'neutral194b': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'neutral194b',    'neutral'),
-    #'emotional200a': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '70b' / 'emotional200a',  'emotional'),
-    #'neutral200a': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '70b' / 'neutral200a',    'neutral'),
-    #'emotional200b': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'emotional200b',  'emotional'),
-    #'neutral200b': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'neutral200b',    'neutral'),
-    #'emotional204a': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'emotional204a',  'emotional'),
-    #'neutral204a': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'neutral204a',    'neutral'),
-    #'emotional204b': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'emotional204b',  'emotional'),
-    #'neutral204b': (REPO_ROOT / 'data' / 'raw' / 'isolated' / '7b' / 'neutral204b',    'neutral'),
+   #'emotional187a': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '70b' / 'emotional187a',  'emotional'),
+    #'neutral187a': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '70b' / 'neutral187a',    'neutral'),
+    #'emotional187b': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'emotional187b',  'emotional'),
+    #'neutral187b': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'neutral187b',    'neutral'),
+    #'emotional194a': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'emotional194a',  'emotional'),
+    #'neutral194a': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'neutral194a',    'neutral'),
+    #'emotional194b': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'emotional194b',  'emotional'),
+    #'neutral194b': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'neutral194b',    'neutral'),
+    #'emotional200a': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '70b' / 'emotional200a',  'emotional'),
+    #'neutral200a': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '70b' / 'neutral200a',    'neutral'),
+    #'emotional200b': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'emotional200b',  'emotional'),
+    #'neutral200b': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'neutral200b',    'neutral'),
+    #'emotional204a': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'emotional204a',  'emotional'),
+    #'neutral204a': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'neutral204a',    'neutral'),
+    #'emotional204b': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'emotional204b',  'emotional'),
+    #'neutral204b': (REPO_ROOT / 'old_prompts' / 'data' / 'raw' / 'isolated' / '7b' / 'neutral204b',    'neutral'),
     
 }
 
@@ -140,12 +141,6 @@ def metric_p90_p10(s):
     s = _safe(s)
     return float(np.percentile(s, 90) - np.percentile(s, 10)) if len(s) > 1 else np.nan
 
-def metric_slope(s):
-    s = _safe(s)
-    if len(s) < 3:
-        return np.nan
-    return float(np.polyfit(np.arange(len(s), dtype=float), s, 1)[0])
-
 def metric_spectral_entropy(s):
     s = _safe(s)
     if len(s) < 4:
@@ -174,17 +169,6 @@ def metric_burst_rate(s, dur_s):
     above = (s > s.mean() + s.std()).astype(int)
     diff = np.diff(np.concatenate(([0], above, [0])))
     return float((diff == 1).sum() / dur_s) if dur_s > 0 else 0.0
-
-def metric_burst_clustering(s):
-    s = _safe(s)
-    if len(s) < 2 or s.std() == 0 or s.sum() == 0:
-        return 0.0
-    above = (s > s.mean() + s.std()).astype(int)
-    diff = np.diff(np.concatenate(([0], above, [0])))
-    starts, ends = np.where(diff == 1)[0], np.where(diff == -1)[0]
-    if not len(starts):
-        return 0.0
-    return float(sum(s[a:b].sum() for a, b in zip(starts, ends)) / s.sum())
 
 def metric_lz_complexity(s):
     s = _safe(s)
@@ -223,11 +207,9 @@ def compute_all_metrics(s, dur_s, indicator_type='event', include_lz=True):
         'mean_rate':        metric_mean_rate(s, dur_s),
         'variance':         metric_variance(s),
         'p90_p10':          metric_p90_p10(s),
-        'slope':            metric_slope(s),
         'spectral_entropy': metric_spectral_entropy(s),
         'iat_cv':           metric_iat_cv(s) if indicator_type == 'event' else np.nan,
         'burst_rate':       metric_burst_rate(s, dur_s),
-        'burst_clustering': metric_burst_clustering(s),
         'perm_entropy':     metric_perm_entropy(s),
     }
     if include_lz:
